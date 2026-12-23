@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Пройди до конца</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// ===== НАДПИСИ (можно менять) =====
+const WIN_TITLE = "Ты выиграла";
+const WIN_TEXT = "мою любовь ❤️";
+// ==================================
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg && tg.initData) { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) try { tg.disableVerticalSwipes(); } catch (e) {} }
+
+// поле 100 x 150: путь каждого уровня и ширина коридора
+const LEVELS = [
+  { w: 22, p: [[18,132],[18,80],[80,80],[80,20]] },
+  { w: 15, p: [[84,136],[16,136],[16,104],[78,104],[78,70],[24,70],[24,36],[70,36],[70,12]] },
+  { w: 10, p: [[12,138],[88,138],[88,116],[30,116],[30,96],[76,96],[76,74],[14,74],[14,48],[48,48],[48,62],[84,62],[84,26],[22,26],[22,10],[60,10]] }
+];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let W, H, k, ox, oy, level = 0, pos, drag = null, win = 0, flash = -1000;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight; cv.width = W * d; cv.height = H * d; g.setTransform(d,0,0,d,0,0);
+  k = Math.min(W / 104, (H - 80) / 154); ox = (W - 100 * k) / 2; oy = 66 + (H - 80 - 150 * k) / 2;
+}
+addEventListener('resize', resize); resize();
+const reset = () => { pos = [...LEVELS[level].p[0]]; drag = null; };
+reset();
+
+function dist(q, a, b) {
+  const dx = b[0]-a[0], dy = b[1]-a[1];
+  const t = Math.max(0, Math.min(1, ((q[0]-a[0])*dx + (q[1]-a[1])*dy) / (dx*dx + dy*dy)));
+  return Math.hypot(q[0]-a[0]-t*dx, q[1]-a[1]-t*dy);
+}
+function inside(q) {
+  const L = LEVELS[level];
+  return L.p.some((a, i) => i && dist(q, L.p[i-1], a) <= L.w / 2 - 1.6);
+}
+function buzz(type) { try { tg.HapticFeedback.notificationOccurred(type); } catch (e) { navigator.vibrate && navigator.vibrate(60); } }
+
+// шарик повторяет движение пальца, поэтому палец его не закрывает
+cv.addEventListener('pointerdown', e => {
+  if (win) { if (performance.now() - win > 3000) { win = 0; level = 0; reset(); } return; }
+  drag = [e.clientX, e.clientY];
+});
+addEventListener('pointerup', () => drag = null);
+addEventListener('pointercancel', () => drag = null);
+addEventListener('pointermove', e => {
+  if (!drag || win) return;
+  const dx = (e.clientX - drag[0]) / k, dy = (e.clientY - drag[1]) / k;
+  drag = [e.clientX, e.clientY];
+  const steps = Math.ceil(Math.hypot(dx, dy)) || 1;
+  const L = LEVELS[level], end = L.p[L.p.length - 1];
+  for (let i = 0; i < steps; i++) {
+    const q = [pos[0] + dx / steps, pos[1] + dy / steps];
+    if (!inside(q)) { flash = performance.now(); buzz('error'); reset(); return; }
+    pos = q;
+    if (Math.hypot(q[0]-end[0], q[1]-end[1]) < L.w / 2 - 1) {
+      buzz('success');
+      if (level < LEVELS.length - 1) { level++; reset(); } else { win = performance.now(); drag = null; }
+      return;
+    }
+  }
+});
+
+const X = x => ox + x * k, Y = y => oy + y * k;
+function heart(x, y, s, color) {
+  g.beginPath(); g.moveTo(x, y + s * .9);
+  g.bezierCurveTo(x - s * 1.6, y - s * .1, x - s * .8, y - s * 1.2, x, y - s * .4);
+  g.bezierCurveTo(x + s * .8, y - s * 1.2, x + s * 1.6, y - s * .1, x, y + s * .9);
+  g.fillStyle = color; g.fill();
+}
+function text(str, x, y, size, color) {
+  g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `700 ${size}px system-ui,sans-serif`; g.fillText(str, x, y, W - 24);
+}
+const rain = Array.from({ length: 40 }, () => ({ x: Math.random(), y: Math.random(), s: 5 + Math.random() * 11, v: .06 + Math.random() * .12 }));
+function frame(now) {
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  if (win) {
+    const t = (now - win) / 1000;
+    for (const r of rain) heart(r.x * W, ((r.y + t * r.v) % 1.1 - .05) * H, r.s, 'rgba(255,40,120,.45)');
+    // резкий «прыжок» сердца вместо скримера
+    const jump = Math.min(1, t / .18), beat = 1 + .07 * Math.sin(t * 7) * jump;
+    const s = Math.min(W, H) * .29 * (jump < 1 ? jump * 1.35 : 1 + .35 * Math.max(0, 1 - (t - .18) * 4)) * beat;
+    g.shadowColor = '#ff1d6e'; g.shadowBlur = 40; heart(W / 2, H * .42, s, '#ff1d6e'); g.shadowBlur = 0;
+    if (t > .5) { text(WIN_TITLE, W / 2, H * .70, 34, '#fff'); text(WIN_TEXT, W / 2, H * .70 + 46, 34, '#ff6fa8'); }
+    if (t > 3) text("нажми, чтобы пройти ещё раз", W / 2, H - 30, 14, '#666');
+  } else {
+    const L = LEVELS[level], bad = now - flash < 300;
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath(); L.p.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])));
+    g.strokeStyle = bad ? '#ff3b3b' : '#3a6bff'; g.lineWidth = L.w * k + 4; g.stroke();
+    g.strokeStyle = '#14172a'; g.lineWidth = L.w * k; g.stroke();
+    const end = L.p[L.p.length - 1];
+    g.beginPath(); g.arc(X(end[0]), Y(end[1]), (L.w / 2 - 1) * k, 0, 7); g.fillStyle = '#28c840'; g.fill();
+    g.beginPath(); g.arc(X(pos[0]), Y(pos[1]), 1.9 * k, 0, 7); g.fillStyle = '#fff'; g.fill();
+    text(`Уровень ${level + 1} из ${LEVELS.length}`, W / 2, 24, 19, '#fff');
+    text(bad ? "Задела стену! Начни заново" : "Веди пальцем по экрану до зелёной точки", W / 2, 49, 13, bad ? '#ff6b6b' : '#888');
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
